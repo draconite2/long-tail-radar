@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Long Tail Radar — Solana token screener &amp; backtester</title>
+<meta name="description" content="Find new Solana tokens early with CoinGecko Onchain data, then backtest simple momentum rules on their price history. Built for the Long Tail hackathon (Solana + CoinGecko API).">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">◉</div>
+    <div>
+      <h1>Long Tail Radar</h1>
+      <p class="tagline">Find new Solana tokens early — then backtest the momentum.</p>
+    </div>
+  </div>
+  <div class="top-right">
+    <span id="modeBadge" class="badge demo">DEMO MODE</span>
+    <a class="attr-badge" href="https://www.coingecko.com/" target="_blank" rel="noopener">Data by CoinGecko API</a>
+  </div>
+</header>
+
+<main>
+  <!-- API key / mode bar -->
+  <section class="card keybar">
+    <div class="keybar-row">
+      <label for="apiKey">CoinGecko API key <span class="muted">(optional — Analyst/Pro)</span></label>
+      <input id="apiKey" type="password" placeholder="Paste your CoinGecko API key (stored only in your browser)" autocomplete="off">
+      <button id="saveKeyBtn" class="btn">Save key</button>
+      <button id="clearKeyBtn" class="btn ghost">Clear</button>
+      <button id="modeBtn" class="btn primary">Switch to Live data</button>
+    </div>
+    <p class="hint">
+      Live data uses the free CoinGecko Onchain API (GeckoTerminal) — no key needed.
+      A key unlocks CoinGecko Pro endpoints (higher limits, SOL market context) and is sent only as an
+      <code>x-cg-pro-api-key</code> header. It is stored in <code>localStorage</code> on your device only —
+      it is never sent anywhere else and never committed to the repo.
+      If a live request fails, the app shows the error and keeps your last data — it never silently
+      switches to Demo mode; switch manually with the button above.
+    </p>
+    <p id="statusLine" class="status">Demo mode — sample data. Switch to Live to query CoinGecko Onchain API.</p>
+    <p id="solStrip" class="sol-strip">SOL: <span id="solPrice">—</span> (<span id="solChange">—</span> 24h) · <span class="muted">via CoinGecko API</span></p>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="screener">Screener</button>
+    <button class="tab" data-tab="backtest">Backtester</button>
+  </nav>
+
+  <!-- ============ SCREENER ============ -->
+  <section id="tab-screener" class="tabpanel">
+    <div class="card controls">
+      <label>List
+        <select id="listSelect">
+          <option value="new_pools">New pools — just launched on Solana</option>
+          <option value="trending_pools">Trending pools — hottest right now</option>
+        </select>
+      </label>
+      <label>Min liquidity (USD)
+        <input id="minLiq" type="number" min="0" value="0" step="100">
+      </label>
+      <label>Min 24h volume (USD)
+        <input id="minVol" type="number" min="0" value="0" step="100">
+      </label>
+      <label>Sort by
+        <select id="sortSelect">
+          <option value="volume">24h volume ↓</option>
+          <option value="liquidity">Liquidity ↓</option>
+          <option value="change24">24h change ↓</option>
+          <option value="age">Newest first</option>
+        </select>
+      </label>
+      <button id="refreshBtn" class="btn primary">Refresh</button>
+      <button id="safetyAllBtn" class="btn">Check safety (visible)</button>
+      <button id="safePresetBtn" class="btn" title="Safety ≥ 60, liquidity ≥ $10K, no honeypots — and checks safety for the visible pools">Safe tokens only</button>
+      <button id="watchBtn" class="btn" title="Show only the pools you starred">☆ Watchlist</button>
+      <span class="auto-refresh">Auto-refresh in <b id="autoCountdown">60</b>s <button id="autoToggleBtn" class="btn ghost">Pause</button></span>
+    </div>
+
+    <div class="card controls">
+      <label class="wide">Search token
+        <input id="searchInput" type="text" placeholder="e.g. BONK — searches pool names on GeckoTerminal">
+      </label>
+      <button id="searchBtn" class="btn primary">Search</button>
+      <button id="clearSearchBtn" class="btn ghost hidden">× Clear search</button>
+      <span class="muted small">Search finds pools by name or symbol — pick one and press its Backtest button. No more pasting pool addresses by hand.</span>
+    </div>
+
+    <div class="card">
+      <div class="table-wrap">
+        <table id="screenTable">
+          <thead>
+            <tr>
+              <th>Token / Pool</th>
+              <th class="num">Price (USD)</th>
+              <th class="num">1h %</th>
+              <th class="num">24h %</th>
+              <th class="num">24h Volume</th>
+              <th class="num">Liquidity</th>
+              <th class="num">FDV</th>
+              <th class="num">Txns 24h</th>
+              <th>Age</th>
+              <th class="num">Holders</th>
+              <th>Safety</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="screenBody">
+            <tr><td colspan="12" class="muted">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-foot">
+        <button id="moreBtn" class="btn">Load more</button>
+        <span class="muted small">Data by <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko API</a> (Onchain / GeckoTerminal). Holder counts fill in when a token's safety is checked; the separate top-holders list is a paid Onchain API feature.</span>
+      </div>
+    </div>
+
+    <div id="safetyCard" class="card hidden">
+      <h3 id="safetyTitle">Token safety</h3>
+      <div class="safety-detail">
+        <div class="score-block">
+          <div id="safetyScore" class="score-big">—</div>
+          <div id="safetyGrade" class="safety-badge">—</div>
+          <p id="safetyMeta" class="muted small"></p>
+          <p id="safetySummary" class="safety-summary"></p>
+        </div>
+        <ul id="safetySignals" class="signal-list"></ul>
+      </div>
+      <p class="muted small">Safety data from the CoinGecko Onchain API (Token Info endpoint) · <a href="https://www.coingecko.com/" target="_blank" rel="noopener">Data by CoinGecko API</a> · A high score is not a guarantee — new tokens can still rug. Not financial advice.</p>
+    </div>
+  </section>
+
+  <!-- ============ BACKTESTER ============ -->
+  <section id="tab-backtest" class="tabpanel hidden">
+    <div class="card controls">
+      <label class="wide">Pool address (Solana)
+        <input id="poolAddr" type="text" placeholder="Paste a Solana pool address, or pick a token in the Screener">
+      </label>
+      <label>Timeframe
+        <select id="tfSelect">
+          <option value="day">Daily candles</option>
+          <option value="hour">Hourly candles</option>
+          <option value="minute">Minute candles</option>
+        </select>
+      </label>
+      <label>Candles
+        <input id="limitInput" type="number" min="30" max="1000" value="120">
+      </label>
+    </div>
+    <div class="card controls">
+      <label class="wide">Strategy
+        <select id="ruleSelect">
+          <option value="momentum">Momentum — trend following</option>
+          <option value="rsi">RSI mean reversion — buy oversold, sell overbought</option>
+          <option value="volspike">Volume spike — breakout on unusual volume</option>
+        </select>
+      </label>
+      <label>Round-trip fee %
+        <input id="feeInput" type="number" min="0" max="5" step="0.1" value="0.3" title="Trading cost charged once per completed trade (buy + sell).">
+      </label>
+      <label>Slippage % / trade
+        <input id="slipInput" type="number" min="0" max="10" step="0.1" value="0.5" title="Assumed slippage per completed trade — on tiny pools it can dwarf the fee. Charged at exit, like the fee.">
+      </label>
+      <label class="check-row"><input id="splitCheck" type="checkbox"> Validate out-of-sample (first
+        <input id="splitInput" type="number" min="50" max="90" value="70" class="narrow"> % in-sample)
+      </label>
+      <button id="runBtn" class="btn primary">Run backtest</button>
+      <button id="compareBtn" class="btn" title="Run momentum, RSI and volume-spike on the same pool and compare them side by side">Compare all rules</button>
+    </div>
+    <div class="card controls">
+      <span class="group-label">Cohort</span>
+      <label>Top N visible pools
+        <input id="cohortN" type="number" min="2" max="10" value="5">
+      </label>
+      <button id="cohortBtn" class="btn">Run cohort backtest</button>
+      <span class="muted small">Runs the current rule on the top N pools from the screener and reports the median return and how many pools beat buy &amp; hold.</span>
+    </div>
+    <p class="hint"><b>Survivorship bias, disclosed:</b> the cohort is drawn from pools listed right now — pools that already rugged or delisted never appear here, so cohort results are optimistic. A single-pool backtest is one survivor's story, not evidence about the rule. Paste any pool address — including a dead pool, whose history CoinGecko keeps — to test it directly.</p>
+    <div class="card controls" id="params-momentum">
+      <span class="group-label">Momentum rule</span>
+      <label>Slow MA (periods)
+        <input id="slowMa" type="number" min="2" max="200" value="20">
+      </label>
+      <label>Fast MA (periods)
+        <input id="fastMa" type="number" min="2" max="100" value="7">
+      </label>
+      <label>Momentum lookback (periods)
+        <input id="momLookback" type="number" min="1" max="60" value="7">
+      </label>
+      <label>Min momentum %
+        <input id="minMom" type="number" step="0.5" value="0">
+      </label>
+    </div>
+    <div class="card controls hidden" id="params-rsi">
+      <span class="group-label">RSI rule</span>
+      <label>RSI period
+        <input id="rsiPeriod" type="number" min="2" max="50" value="14">
+      </label>
+      <label>Buy below RSI
+        <input id="rsiBuy" type="number" min="1" max="49" value="30">
+      </label>
+      <label>Sell above RSI
+        <input id="rsiSell" type="number" min="51" max="99" value="70">
+      </label>
+    </div>
+    <div class="card controls hidden" id="params-volspike">
+      <span class="group-label">Volume-spike rule</span>
+      <label>Volume lookback (candles)
+        <input id="spikeLookback" type="number" min="2" max="60" value="10">
+      </label>
+      <label>Spike multiple (× mean volume)
+        <input id="spikeMult" type="number" min="1" max="20" step="0.5" value="4">
+      </label>
+      <label>Take profit %
+        <input id="takeProfit" type="number" min="1" max="500" value="25">
+      </label>
+      <label>Stop loss %
+        <input id="stopLoss" type="number" min="1" max="90" value="15">
+      </label>
+    </div>
+    <p class="hint" id="ruleHint">
+      Momentum rule: go long when the fast MA rises above the slow MA <em>and</em> the price change over the
+      momentum lookback is above the minimum; exit (cash) when the fast MA falls below the slow MA.
+      Trades execute at the next candle's close. Starting capital is normalised to 1.0.
+      The round-trip fee plus the assumed slippage are charged once per completed trade, at exit.
+    </p>
+
+    <div id="btEmpty" class="card muted">Pick a token in the Screener (button “Backtest”) or paste a pool address and press “Run backtest”.</div>
+
+    <div id="btResults" class="hidden">
+      <p id="demoBadge" class="hint hidden"><b>Demo data — illustrative only.</b> These candles are generated samples, not real market data, so the results below are not evidence about the rule. Switch to Live for real OHLCV.</p>
+      <div class="card stats-grid" id="statsGrid"></div>
+      <div id="splitResults" class="hidden"></div>
+      <div class="card">
+        <h3 id="chartTitle">Equity curve vs buy &amp; hold (normalised to 1.0)</h3>
+        <canvas id="chart" width="960" height="360"></canvas>
+        <p class="muted small">Blue = strategy equity · Grey = buy &amp; hold · Data by <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko API</a></p>
+      </div>
+      <div class="card">
+        <h3>Trades</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Entry</th><th>Exit</th><th class="num">Entry price</th><th class="num">Exit price</th><th class="num">Return %</th></tr></thead>
+            <tbody id="tradesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div id="compareResults" class="card hidden">
+      <h3>Compare all rules — same pool, same candles</h3>
+      <p id="compareSummary" class="muted small"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Rule</th><th class="num">Strategy return</th><th class="num">Buy &amp; hold</th><th class="num">Trades</th><th class="num">Win rate</th><th class="num">Max drawdown</th><th class="num">Sharpe</th></tr></thead>
+          <tbody id="compareBody"></tbody>
+        </table>
+      </div>
+      <p class="muted small">All three rules run on the same candles with the same fee and slippage, so the comparison is apples-to-apples. ★ best marks the highest strategy return — it is not a recommendation: a rule that wins on one pool can lose on the next, and past performance does not predict future results.</p>
+    </div>
+
+    <div id="cohortResults" class="card hidden">
+      <h3>Cohort backtest</h3>
+      <p id="cohortSummary" class="muted small"></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Pool</th><th class="num">Strategy return</th><th class="num">Buy &amp; hold</th><th class="num">Trades</th><th class="num">Win rate</th><th class="num">Sharpe</th></tr></thead>
+          <tbody id="cohortBody"></tbody>
+        </table>
+      </div>
+      <p class="muted small">Cohort pools are the survivors listed right now — rugged and delisted pools are not in the list, so treat the median as optimistic. Sharpe is annualised (crypto trades 24/7: 365 days for daily candles).</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Long Tail Radar — built for the Long Tail hackathon (Solana + CoinGecko API, Superteam Earn, Trading &amp; Financial Markets track).</p>
+  <p>Data by <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko API</a> · Onchain data via the CoinGecko Onchain API (GeckoTerminal) · Not financial advice — backtests on tiny new pools are noisy and past performance does not predict future results.</p>
+</footer>
+
+<script src="demo-data.js"></script>
+<script src="backtest.js"></script>
+<script src="safety.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
